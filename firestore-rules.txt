@@ -1,0 +1,134 @@
+
+// Firestore Security Rules - القواعد الأمنية لنظام الدردشة
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ========================================
+    // المستخدمون - Users
+    // ========================================
+    match /users/{userId} {
+      allow read: if true; // أي شخص يمكنه قراءة المستخدمين
+      allow create: if request.auth != null; // يجب تسجيل الدخول للإنشاء
+      allow update, delete: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // ========================================
+    // طلبات الصداقة - Friend Requests
+    // ========================================
+    match /friendRequests/{requestId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && 
+        (request.auth.uid == resource.data.fromUid || request.auth.uid == resource.data.toUid);
+      allow delete: if request.auth != null && request.auth.uid == resource.data.fromUid;
+    }
+    
+    // ========================================
+    // الأصدقاء - Friends
+    // ========================================
+    match /friends/{friendId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
+    }
+    
+    // ========================================
+    // غرف الدردشة - Chat Rooms
+    // ========================================
+    match /chatRooms/{roomId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && 
+        (request.auth.uid == resource.data.createdBy || 
+         (resource.data.members != null && request.auth.uid in resource.data.members));
+      allow delete: if request.auth != null && request.auth.uid == resource.data.createdBy;
+      
+      // رسائل الغرفة
+      match /messages/{messageId} {
+        allow read: if request.auth != null && 
+          (resource == null || 
+           resource.data.roomId == roomId ||
+           (get(/databases/$(database)/documents/chatRooms/$(roomId)).data.members != null &&
+            request.auth.uid in get(/databases/$(database)/documents/chatRooms/$(roomId)).data.members));
+        allow create: if request.auth != null &&
+          get(/databases/$(database)/documents/chatRooms/$(roomId)).data.members != null &&
+          request.auth.uid in get(/databases/$(database)/documents/chatRooms/$(roomId)).data.members;
+      }
+    }
+    
+    // ========================================
+    // المحادثات الخاصة - Private Chats
+    // ========================================
+    // دالة مساعدة للتحقق من أن المستخدم جزء من المحادثة
+    function isChatParticipant(chatId) {
+      return chatId.split('_').length == 2 &&
+        (chatId.split('_')[0] == request.auth.uid || chatId.split('_')[1] == request.auth.uid);
+    }
+    
+    match /chats/{chatId} {
+      allow read, write: if request.auth != null && isChatParticipant(chatId);
+      
+      // رسائل المحادثة الخاصة
+      match /messages/{messageId} {
+        allow read: if request.auth != null && isChatParticipant(chatId);
+        allow create: if request.auth != null && 
+          isChatParticipant(chatId) &&
+          request.resource.data.senderId == request.auth.uid;
+      }
+    }
+    
+    // ========================================
+    // الإشعارات - Notifications
+    // ========================================
+    match /notifications/{notificationId} {
+      allow read: if request.auth != null && request.auth.uid == resource.data.toUid;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && request.auth.uid == resource.data.toUid;
+      allow delete: if request.auth != null && request.auth.uid == resource.data.toUid;
+    }
+    
+    // ========================================
+    // المحظورات - Blocked Users
+    // ========================================
+    match /blockedUsers/{userId}/{document=**} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // ========================================
+    // طلبات الانضمام للغرف - Room Join Requests
+    // ========================================
+    match /roomJoinRequests/{requestId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update: if request.auth != null && 
+        // Room owner can approve/reject requests
+        (request.auth.uid == get(/databases/$(database)/documents/chatRooms/$(request.resource.data.roomId)).data.createdBy ||
+         // User can cancel their own request
+         request.auth.uid == resource.data.userId);
+      allow delete: if request.auth != null && request.auth.uid == resource.data.userId;
+    }
+    
+    // ========================================
+    // الغرف التي أنشأها المستخدم - User's Created Rooms
+    // ========================================
+    match /userRooms/{userId}/{document=**} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // ========================================
+    // المحظورات من الغرف - Room Banned Users
+    // ========================================
+    match /roomBannedUsers/{roomId}/{userId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && 
+        request.auth.uid == get(/databases/$(database)/documents/chatRooms/$(roomId)).data.createdBy;
+      allow delete: if request.auth != null && 
+        request.auth.uid == get(/databases/$(database)/documents/chatRooms/$(roomId)).data.createdBy;
+    }
+    
+  }
+}
+
